@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """CoolProp thermophysical adapter for the sanitized QPS W111 power/utility lane.
 
-This adapter is a compatibility/reference calculator only. It consumes no bidder
-PDF bytes and cannot promote QPS engineering state.
+This adapter is a compatibility/reference calculator only. The built-in state is
+generic and synthetic, not project data. Run a controlled state in the private QPS
+repository with --point FILE. The result cannot promote QPS engineering state.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -21,15 +23,23 @@ RECEIPTS.mkdir(parents=True, exist_ok=True)
 OUT = RECEIPTS / "coolprop_w111_power_utility_thermo.json"
 
 POINT = {
-    "id": "LKT_HP_NORMAL_56HZ_EACH",
+    "id": "GENERIC_HP_NORMAL_EACH",
     "fluid": "Helium",
-    "T1_K": 298.0,
-    "P1_Pa": 1.05e5,
-    "P2_Pa": 14.0e5,
-    "mass_flow_kg_s": 0.0815,
-    "package_input_kW": 203.5,
-    "evidence_class": "OWNER_IMMUTABLE_PLUS_SOURCE_BOUND_DERIVED_EQUAL_SHARE",
+    "T1_K": 300.0,
+    "P1_Pa": 1.0e5,
+    "P2_Pa": 10.0e5,
+    "mass_flow_kg_s": 0.05,
+    "package_input_kW": 120.0,
+    "evidence_class": "GENERIC_SYNTHETIC_NOT_PROJECT_DATA",
 }
+
+
+def load_point(path: Path) -> dict:
+    """Read one state from a JSON file with the same keys as POINT."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if set(data) != set(POINT):
+        raise SystemExit(f"{path}: expected exactly the keys {sorted(POINT)}")
+    return data
 
 
 def git_head() -> str:
@@ -44,8 +54,11 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def main() -> int:
-    p = POINT
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--point", type=Path, help="JSON file with a controlled state (private use)")
+    args = parser.parse_args(argv)
+    p = load_point(args.point) if args.point else POINT
     fluid = p["fluid"]
     T1 = p["T1_K"]
     P1 = p["P1_Pa"]
@@ -84,7 +97,7 @@ def main() -> int:
         "isothermal_reference": {"ideal_power_kW": isothermal_kW, "package_isothermal_efficiency": package_eta_iso},
         "guards": [
             "CoolProp_receipt_does_not_replace_HEPAK_or_bidder_guarantee",
-            "full_1p05_to_14_bara_isentropic_reference_is_not_whole_intercooled_package_efficiency",
+            "full_ratio_isentropic_reference_is_not_whole_intercooled_package_efficiency",
             "no_raw_bidder_offer_ingestion",
             "QPS_engineering_promotion_requires_child_reentry",
         ],
