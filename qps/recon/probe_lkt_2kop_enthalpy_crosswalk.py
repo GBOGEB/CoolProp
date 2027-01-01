@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Exact-source LKT c30 2K-OP A/B/D/E/W CoolProp compatibility crosswalk.
+"""Five-state A/B/D/E/W CoolProp compatibility crosswalk.
 
-This probe consumes the QPS W142 source-return-complete expected row and emits
-thermophysical compatibility diagnostics. It does not define the contractual
-4.5 K-equivalent/SAT equal-exergy formula and cannot replace licensed HEPAK at
-the governed low-temperature authority gate.
+The built-in states are generic and synthetic: round numbers chosen to exercise
+the calculation, not project data. The controlled row stays in the private QPS
+repository; run it there with --points FILE. This probe does not define the
+contractual 4.5 K-equivalent/SAT equal-exergy formula and cannot replace
+licensed HEPAK at the governed low-temperature authority gate.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -26,22 +28,26 @@ OUT = ROOT / "qps" / "recon" / "receipts" / "lkt_2kop_enthalpy_crosswalk.json"
 
 SOURCE = {
     "repo": "GBOGEB/cryoplant-project",
-    "artifact": "triage/w142/QPS_W142_LKT_C30_2KOP_SELECTED_STREAM_COMPLETE_v0.1.yaml",
-    "document": "P230000201_MOL_16_Proposal_Technical_Part_Issue_01",
-    "section": "4.1_Guaranteed_and_Expected_Performance",
-    "offer_sha256": "8d074db4d07bf6d904635d7666664ebd54a2d0d7fc80d53b8f256be9e48911d0",
-    "row": "LKT_expected_selected_row",
-    "state": "c30_2K_OP",
+    "artifact": "HELD_IN_QPS_CHILD",
+    "values": "GENERIC_SYNTHETIC_NOT_PROJECT_DATA",
 }
 
-# Exact current expected row from the controlled W142 child artifact.
+# Generic states. A splits into B and W; D warms to E.
 POINTS = {
-    "A": {"mdot_g_s": 44.0, "T_K": 4.5, "P_Pa": 300000.0},
-    "B": {"mdot_g_s": 41.6, "T_K": 3.6, "P_Pa": 2200.0},
-    "D": {"mdot_g_s": 81.0, "T_K": 40.0, "P_Pa": 1260000.0},
-    "E": {"mdot_g_s": 81.0, "T_K": 60.0, "P_Pa": 1150000.0},
-    "W": {"mdot_g_s": 2.42, "T_K": 300.0, "P_Pa": 110000.0},
+    "A": {"mdot_g_s": 10.0, "T_K": 5.0, "P_Pa": 400000.0},
+    "B": {"mdot_g_s": 9.0, "T_K": 4.0, "P_Pa": 3000.0},
+    "D": {"mdot_g_s": 20.0, "T_K": 45.0, "P_Pa": 1000000.0},
+    "E": {"mdot_g_s": 20.0, "T_K": 65.0, "P_Pa": 900000.0},
+    "W": {"mdot_g_s": 1.0, "T_K": 290.0, "P_Pa": 120000.0},
 }
+
+
+def load_points(path: Path) -> dict:
+    """Read the five states from a JSON file with the same layout as POINTS."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if set(data) != set(POINTS):
+        raise SystemExit(f"{path}: expected exactly the states {sorted(POINTS)}")
+    return {name: {key: float(data[name][key]) for key in POINTS[name]} for name in POINTS}
 
 
 def git(*args: str) -> str:
@@ -78,8 +84,13 @@ def eval_state(name: str, state: dict) -> dict:
     return out
 
 
-def main() -> int:
-    states = {name: eval_state(name, state) for name, state in POINTS.items()}
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--points", type=Path, help="JSON file with controlled states (private use)")
+    args = parser.parse_args(argv)
+    points = load_points(args.points) if args.points else POINTS
+    source = {**SOURCE, "values": "EXTERNAL_POINTS_FILE"} if args.points else SOURCE
+    states = {name: eval_state(name, state) for name, state in points.items()}
     first_red = next((name for name, state in states.items() if state["status"] != "PASS"), None)
 
     diagnostics = {}
@@ -87,15 +98,15 @@ def main() -> int:
         h = {name: state["h_J_kg"] for name, state in states.items()}
         mdot = {name: state["mdot_g_s"] / 1000.0 for name, state in states.items()}
 
-        # A is the incoming cold supply; the expected row closes approximately to B + W.
-        mass_residual_g_s = POINTS["A"]["mdot_g_s"] - POINTS["B"]["mdot_g_s"] - POINTS["W"]["mdot_g_s"]
+        # A is the incoming cold supply; the row closes approximately to B + W.
+        mass_residual_g_s = points["A"]["mdot_g_s"] - points["B"]["mdot_g_s"] - points["W"]["mdot_g_s"]
         q_abw_W = mdot["B"] * h["B"] + mdot["W"] * h["W"] - mdot["A"] * h["A"]
         q_de_W = mdot["E"] * h["E"] - mdot["D"] * h["D"]
 
         diagnostics = {
             "A_to_B_plus_W_mass_balance": {
                 "reported_residual_g_s": mass_residual_g_s,
-                "residual_fraction_of_A": mass_residual_g_s / POINTS["A"]["mdot_g_s"],
+                "residual_fraction_of_A": mass_residual_g_s / points["A"]["mdot_g_s"],
                 "classification": "SOURCE_ROUNDING_DIAGNOSTIC_NOT_CORRECTED",
             },
             "raw_boundary_enthalpy_rate": {
@@ -129,7 +140,7 @@ def main() -> int:
             "backend": "HEOS",
             "fluid": "Helium",
         },
-        "source_binding": SOURCE,
+        "source_binding": source,
         "states": states,
         "diagnostics": diagnostics,
         "authority": {
